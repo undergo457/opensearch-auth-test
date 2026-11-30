@@ -1,0 +1,141 @@
+name: opensearch-auth-test
+
+services:
+  keycloak:
+    image: ${REGISTRY_QUAY}/keycloak/keycloak:${KEYCLOAK_VERSION}
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      # Browser-facing URL. Tokens always carry iss=http://localhost:8080/realms/opensearch,
+      # while containers can still reach the back-channel endpoints via http://keycloak:8080.
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      # Large group lists make big tokens/cookies.
+      QUARKUS_HTTP_LIMITS_MAX_HEADER_SIZE: 64K
+    volumes:
+      - ./keycloak/realm-opensearch.json:/opt/keycloak/data/import/realm-opensearch.json:ro
+    ports:
+      - "8080:8080"
+    healthcheck:
+      # The image has no curl/wget; use bash's /dev/tcp against the management port.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  token-exchange:
+    build:
+      context: ./token-exchange
+      args:
+        BASE_REGISTRY: ${REGISTRY_DOCKERIO}
+        GOPROXY: ${GOPROXY}
+        GOSUMDB: ${GOSUMDB}
+    image: opensearch-auth-test/token-exchange:dev
+    environment:
+      TES_LISTEN: ":8080"
+      TES_ISSUER: http://token-exchange:8080
+      TES_KEYCLOAK_ISSUER: http://localhost:8080/realms/opensearch
+      TES_KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/opensearch/protocol/openid-connect/certs
+      TES_SIGNING_KEY_FILE: /data/signing-key.pem
+      TES_TOKEN_TTL: 15m
+      TES_DEFAULT_AUDIENCE: opensearch
+      TES_CLIENTS: test-client:test-client-secret,opensearch-dashboards:dashboards-secret
+      TES_REQUIRE_CLIENT_AUTH: "true"
+    volumes:
+      - tes-data:/data
+    ports:
+      - "8081:8080"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  opensearch:
+    image: ${REGISTRY_DOCKERIO}/opensearchproject/opensearch:${OPENSEARCH_VERSION}
+    environment:
+      discovery.type: single-node
+      node.name: opensearch
+      bootstrap.memory_lock: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${OPENSEARCH_ADMIN_PASSWORD}
+      # Big JWTs (1000+ groups) need a larger header limit than the 16kb default.
+      http.max_header_size: 64kb
+      # Audit log -> log4j -> stdout.
+      plugins.security.audit.type: log4j
+      plugins.security.audit.config.log4j.logger_name: audit
+      plugins.security.audit.config.log4j.level: INFO
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+      - ./opensearch/security/config.yml:/usr/share/opensearch/config/opensearch-security/config.yml:ro
+      - ./opensearch/security/roles.yml:/usr/share/opensearch/config/opensearch-security/roles.yml:ro
+      - ./opensearch/security/roles_mapping.yml:/usr/share/opensearch/config/opensearch-security/roles_mapping.yml:ro
+      - ./opensearch/security/audit.yml:/usr/share/opensearch/config/opensearch-security/audit.yml:ro
+    ports:
+      - "9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sfk -u 'admin:${OPENSEARCH_ADMIN_PASSWORD}' https://localhost:9200/_cluster/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+    depends_on:
+      token-exchange:
+        condition: service_healthy
+
+  # Reverse proxy in front of OpenSearch (same binary, "gateway" mode). It copies the
+  # JWT session_id claim (or Keycloak "sid") into an X-Session-Id header so the
+  # OpenSearch audit log records it. Clients and Dashboards should use this endpoint.
+  opensearch-gateway:
+    image: opensearch-auth-test/token-exchange:dev
+    command: ["gateway"]
+    environment:
+      GW_LISTEN: ":9201"
+      GW_UPSTREAM: https://opensearch:9200
+      GW_UPSTREAM_INSECURE: "true"
+    ports:
+      - "9201:9201"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9201/_gateway/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      opensearch:
+        condition: service_healthy
+
+  opensearch-dashboards:
+    image: ${REGISTRY_DOCKERIO}/opensearchproject/opensearch-dashboards:${OPENSEARCH_VERSION}
+    volumes:
+      - ./opensearch-dashboards/opensearch_dashboards.yml:/usr/share/opensearch-dashboards/config/opensearch_dashboards.yml:ro
+    environment:
+      # Allow larger request headers (big session cookies).
+      NODE_OPTIONS: --max-http-header-size=65536
+    ports:
+      - "5601:5601"
+    depends_on:
+      opensearch-gateway:
+        condition: service_healthy
+
+  # One-shot: creates the documents index and sample data.
+  seed:
+    image: ${REGISTRY_DOCKERIO}/curlimages/curl:8.23.0
+    entrypoint: ["/bin/sh", "/seed/seed.sh"]
+    environment:
+      OPENSEARCH_URL: https://opensearch:9200
+      OPENSEARCH_ADMIN_PASSWORD: ${OPENSEARCH_ADMIN_PASSWORD}
+    volumes:
+      - ./seed:/seed:ro
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  opensearch-data:
+  tes-data:

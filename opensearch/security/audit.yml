@@ -1,0 +1,23 @@
+---
+_meta:
+  type: "audit"
+  config_version: 2
+
+# Audit events go to the log4j "audit" logger (configured in docker-compose.yml)
+# and therefore to the container's stdout.
+config:
+  enabled: true
+  audit:
+    enable_rest: true
+    disabled_rest_categories:
+      - "GRANTED_PRIVILEGES"
+    enable_transport: false
+    resolve_bulk_requests: false
+    log_request_body: false
+    resolve_indices: true
+    exclude_sensitive_headers: true
+    ignore_users:
+      - "kibanaserver"
+    ignore_requests: []
+  compliance:
+    enabled: false

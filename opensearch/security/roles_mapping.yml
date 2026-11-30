@@ -1,0 +1,36 @@
+---
+_meta:
+  type: "rolesmapping"
+  config_version: 2
+
+all_access:
+  reserved: false
+  backend_roles:
+    - "admin"
+  users:
+    - "admin"
+  description: "Maps admin to all_access"
+
+kibana_server:
+  reserved: true
+  users:
+    - "kibanaserver"
+
+# Anyone presenting at least one A* group gets DLS-filtered read access and
+# can use Dashboards.
+group_dls_reader:
+  reserved: false
+  backend_roles:
+    - "A*"
+  description: "Any user holding an A* group"
+
+kibana_user:
+  reserved: false
+  backend_roles:
+    - "A*"
+  description: "Dashboards access for any user holding an A* group"
+
+own_index:
+  reserved: false
+  users:
+    - "*"

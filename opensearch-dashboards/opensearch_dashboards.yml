@@ -1,0 +1,29 @@
+server.name: opensearch-dashboards
+server.host: "0.0.0.0"
+server.port: 5601
+
+# Via the gateway so the session id (Keycloak "sid") lands in OpenSearch audit logs.
+opensearch.hosts: ["http://opensearch-gateway:9201"]
+opensearch.ssl.verificationMode: none
+opensearch.username: kibanaserver
+opensearch.password: kibanaserver
+opensearch.requestHeadersAllowlist: ["securitytenant", "Authorization"]
+
+opensearch_security.multitenancy.enabled: false
+opensearch_security.readonly_mode.roles: []
+opensearch_security.cookie.secure: false
+
+# Log in with Keycloak (OIDC) or with an internal user (admin).
+opensearch_security.auth.type: ["openid", "basicauth"]
+opensearch_security.auth.multiple_auth_enabled: true
+
+# Back-channel discovery via the container network. Keycloak returns
+# browser-facing endpoints on localhost:8080 because KC_HOSTNAME is set and
+# back-channel endpoints on keycloak:8080 because KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true.
+opensearch_security.openid.connect_url: "http://keycloak:8080/realms/opensearch/.well-known/openid-configuration"
+opensearch_security.openid.client_id: "opensearch-dashboards"
+opensearch_security.openid.client_secret: "dashboards-secret"
+opensearch_security.openid.scope: "openid profile email"
+opensearch_security.openid.base_redirect_url: "http://localhost:5601"
+opensearch_security.openid.logout_url: "http://localhost:8080/realms/opensearch/protocol/openid-connect/logout"
+opensearch_security.openid.verify_hostnames: false

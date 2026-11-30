@@ -1,0 +1,24 @@
+---
+_meta:
+  type: "roles"
+  config_version: 2
+
+# Read access to documents-* restricted by Document Level Security: a document
+# is visible only when one of its "groups" values matches one of the user's
+# backend roles. Backend roles come from the JWT "groups" claim (roles_key).
+#
+# ${user.roles} expands to the backend roles as a quoted, comma-separated list,
+# e.g. "A1000","A1001".
+group_dls_reader:
+  reserved: false
+  description: "Read documents-* filtered by JWT groups (DLS)"
+  cluster_permissions:
+    - "cluster_composite_ops_ro"
+  index_permissions:
+    - index_patterns:
+        - "documents*"
+      dls: '{"terms": {"groups": [${user.roles}]}}'
+      allowed_actions:
+        - "read"
+        - "indices:admin/mappings/get"
+        - "indices:admin/resolve/index"

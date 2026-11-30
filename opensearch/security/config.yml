@@ -1,0 +1,42 @@
+---
+_meta:
+  type: "config"
+  config_version: 2
+
+config:
+  dynamic:
+    http:
+      anonymous_auth_enabled: false
+    authc:
+      # Bearer JWTs from Keycloak *or* the token exchange service.
+      # openid_connect_url points at the token exchange service's discovery
+      # document, whose jwks_uri is the merged (Keycloak + TES) JWKS, so a
+      # single auth domain trusts both issuers.
+      openid_auth_domain:
+        description: "JWT via proxied JWKS (Keycloak + token exchange)"
+        http_enabled: true
+        transport_enabled: true
+        order: 0
+        http_authenticator:
+          type: openid
+          challenge: false
+          config:
+            openid_connect_url: http://token-exchange:8080/.well-known/openid-configuration
+            subject_key: preferred_username
+            roles_key: groups
+            jwt_clock_skew_tolerance_seconds: 30
+            refresh_rate_limit_count: 10
+            refresh_rate_limit_time_window_ms: 10000
+        authentication_backend:
+          type: noop
+      # Internal users (admin, kibanaserver) for bootstrap/admin tasks.
+      basic_internal_auth_domain:
+        description: "Basic auth against the internal user database"
+        http_enabled: true
+        transport_enabled: true
+        order: 1
+        http_authenticator:
+          type: basic
+          challenge: true
+        authentication_backend:
+          type: intern
